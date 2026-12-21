@@ -1,0 +1,20 @@
+body{
+    box-sizing: border-box;
+    background-color: rgb(206, 206, 199);
+}
+#search_name{
+    width: 250px;
+    font-size: 20px;
+    border: 0px;
+}
+#name_dropdown button{
+    background-color: white;
+    border: 0px;
+    width: 250px;
+    display: block;
+    font-family: Verdana, Geneva, Tahoma, sans-serif;
+    font-size: 15px;
+}
+#name_dropdown button:hover{
+    background-color: lightblue;
+}
