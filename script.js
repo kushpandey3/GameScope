@@ -7,7 +7,7 @@ async function getPlayerInfo(playerID){
         table.replaceChildren();
         const tHead = table.createTHead();
         const headRow = tHead.insertRow();
-        const statCats = ["MIN", "FG", "FGA", "3P", "3PM", "FTM", "FTA", "OREB", "DREB", "REB", "AST", "STL", "BLK", "TOV", "PF", "+/-", "PTS"]
+        const statCats = ["MIN", "PTS", "REB", "AST", "STL", "BLK", "TO", "PF", "OREB", "DREB", "FG", "FGA", "3P", "3PA", "FT", "FTA", "+/-"];
         statCats.forEach((k)=>{
             const th = document.createElement("th")
             th.textContent = k;
@@ -15,12 +15,16 @@ async function getPlayerInfo(playerID){
         });
         data.forEach((game) => {
             const tr = table.insertRow();
-            Object.values(game).slice(2).forEach((value)=> {
+            Object.values(game).forEach((value)=> {
                 const td = document.createElement("td")
                 td.textContent = value;
                 tr.appendChild(td);
             })
         });
+        //fix this error indicator
+        if(data.length==0){
+            alert("Player has no games in 2026-2027");
+        }
     } catch (error) {
         console.error("Error fetching data:", error);
     }

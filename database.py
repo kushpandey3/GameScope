@@ -5,11 +5,11 @@ from dotenv import load_dotenv
 def initializeDB():
     conn = connectDB()
     try: 
-        createTables(conn) #completed
-        addPlayers(conn) #completed
-        addTeams(conn) #completed
-        addLogs(conn) #completed
-        addGames(conn) #completed
+        #createTables(conn) #complete
+        #addPlayers(conn) #completed
+        #addTeams(conn) #completed
+        addLogs(conn) #DO THIS 
+        #addGames(conn) #completed
     except Exception as e:
         print("Initialization failed: ", e)
     finally:
@@ -38,7 +38,7 @@ def addPlayers(conn):
     with conn.cursor() as cursor:
         for i in range(data.shape[0]):
             print(data.iloc[i][["id", "first_name", "last_name"]])
-            cursor.execute("INSERT INTO players (player_id, first_name, last_name) VALUES (%s, %s, %s)", (data.iloc[i]["id"], data.iloc[i]["first_name"], data.iloc[i]["last_name"]))
+            cursor.execute("INSERT INTO players (player_id, first_name, last_name) VALUES (%s, %s, %s) ON CONFLICT (player_id) DO NOTHING", (data.iloc[i]["id"], data.iloc[i]["first_name"], data.iloc[i]["last_name"]))
         conn.commit()
 
 def addTeams(conn):
@@ -54,7 +54,7 @@ def addLogs(conn):
         cursor.execute("SELECT player_id FROM players")
         player_ids = cursor.fetchall()
         for id in player_ids:
-            player_data = playergamelog.PlayerGameLog(player_id = id, season = 2025, season_type_all_star = "Regular Season").get_data_frames()[0]
+            player_data = playergamelog.PlayerGameLog(player_id = id, season = "2026", season_type_all_star = "Regular Season").get_data_frames()[0]
             for row in range(player_data.shape[0]):
                 rowData = player_data.iloc[row]
                 cursor.execute("""INSERT INTO player_game_stats (player_id, game_id, min, fgm, fga, fg3m, fg3a, ftm, 
@@ -67,7 +67,7 @@ def addLogs(conn):
 
 def addGames(conn):
     with conn.cursor() as cursor:
-        data = leaguegamefinder.LeagueGameFinder(season_nullable="2025-26", season_type_nullable="Regular Season").get_data_frames()[0].sort_values(by="GAME_ID").reset_index()
+        data = leaguegamefinder.LeagueGameFinder(season_nullable="2026-27", season_type_nullable="Regular Season").get_data_frames()[0].sort_values(by="GAME_ID").reset_index()
         for i in range(data.shape[0]//2):
             firstLog = data.iloc[2*i]
             secondLog = data.iloc[2*i + 1]
@@ -92,5 +92,6 @@ def addGames(conn):
                            (firstLog["GAME_ID"], firstLog["GAME_DATE"], homeTeamId, awayTeamId, homeScore, awayScore))
             print(homeTeam, "game added")
         conn.commit()
+
     
 initializeDB()

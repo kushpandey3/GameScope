@@ -75,7 +75,21 @@ def getPlayerInfo(player_id: int):
     conn = connectDB()
     try: 
         with conn.cursor() as cursor:
-            cursor.execute("SELECT json_agg(row_to_json(t)) FROM player_game_stats t WHERE player_id = %s;", (player_id,))
+            cursor.execute("""
+            SELECT json_agg(row_to_json(t)) FROM  (
+            SELECT 
+                stats.min, stats.pts, stats.reb, stats.ast, stats.stl, stats.blk, stats.tov, stats.pf, stats.oreb, stats.dreb, stats.fgm, stats.fga, stats.fg3m, stats.fg3a, stats.ftm, stats.fta, stats.plus_minus
+            FROM (
+            SELECT pgs.*, g.game_date,
+            CASE
+                WHEN EXTRACT(MONTH FROM g.game_date) >= 10
+                THEN EXTRACT(YEAR FROM g.game_date)
+                ELSE EXTRACT(YEAR FROM g.game_date) - 1
+            END AS season_start
+            FROM player_game_stats pgs
+            INNER JOIN games g ON pgs.game_id = g.game_id
+            WHERE player_id = %s) stats WHERE season_start = %s) t;"""
+                           , (player_id, 2026))
             return cursor.fetchone()[0]     
     except Exception as e:
          print("Error fetching player stats", e)
@@ -101,7 +115,6 @@ def searchPlayers(player_name: str):
         conn.close()
 
 
-#add an event listener to the textarea
 #turn it into a summary rather than a game log
 #update with new season info
 #style the dropdown
