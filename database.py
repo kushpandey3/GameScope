@@ -1,6 +1,7 @@
-import time, psycopg, os, pandas as pd
+import traceback, time, psycopg, os, pandas as pd
 from nba_api.stats.static import players, teams
 from nba_api.stats.endpoints import leaguegamefinder, playergamelog
+from nba_api.stats.library.parameters import SeasonAll, SeasonTypeAllStar
 from dotenv import load_dotenv
 def initializeDB():
     conn = connectDB()
@@ -8,10 +9,14 @@ def initializeDB():
         #createTables(conn) #complete
         #addPlayers(conn) #completed
         #addTeams(conn) #completed
-        addLogs(conn) #DO THIS 
+        #addLogs(conn) #completed 
         #addGames(conn) #completed
+        addTeamConnections(conn)
+        #addHistoricalTeams(conn) #for later
+        #debug(conn)
     except Exception as e:
         print("Initialization failed: ", e)
+        traceback.print_exc()
     finally:
         conn.close()
 
@@ -93,5 +98,151 @@ def addGames(conn):
             print(homeTeam, "game added")
         conn.commit()
 
-    
+def teamDates():
+    rsLog = playergamelog.PlayerGameLog(player_id=2544, season=SeasonAll.all, season_type_all_star=SeasonTypeAllStar.regular).player_game_log.get_data_frame()
+    poLog = playergamelog.PlayerGameLog(player_id=2544, season=SeasonAll.all, season_type_all_star=SeasonTypeAllStar.playoffs).player_game_log.get_data_frame()
+    preLog = playergamelog.PlayerGameLog(player_id=2544, season=SeasonAll.all, season_type_all_star=SeasonTypeAllStar.preseason).player_game_log.get_data_frame()
+    df = pd.concat([rsLog,poLog, preLog])
+    df["GAME_DATE"] = pd.to_datetime(df["GAME_DATE"])
+    df = df.sort_values("GAME_DATE").reset_index(drop=True)
+    df["MATCHUP"] = df["MATCHUP"].map(lambda x: x[:3])
+    lastGames = df[df["MATCHUP"]!=df["MATCHUP"].shift(-1)]
+    firstGames = df[df["MATCHUP"]!=df["MATCHUP"].shift(1)]
+    for i in range(len(firstGames)):
+        print(firstGames.iloc[i].MATCHUP, firstGames.iloc[i].GAME_DATE, lastGames.iloc[i].GAME_DATE)
+
+def addTeamConnections(conn):
+    #MANUALLY do 1642850, THOMAS SORBER. CHECK 1629026, KENRICH WILLIAMS. CHECK 1643411, DARIUS ACUFF JR. RESTART @ 510. 
+    last = 511
+    counter = 0
+    wait = .5 #initial delay for a player's requests is .5 seconds
+    historical_teams = [ #compiled with ChatGPT since NBA API lacks an endpoint for this
+        (1610612760, "SEA", "Seattle SuperSonics"),
+        (1610612740, "NOH", "New Orleans Hornets"),
+        (1610612740, "NOK", "New Orleans/Oklahoma City Hornets"),
+        (1610612751, "NJN", "New Jersey Nets"),
+        (1610612763, "VAN", "Vancouver Grizzlies"),
+        (1610612766, "CHA", "Charlotte Bobcats"),
+        (1610612766, "CHH", "Charlotte Hornets")]
+    season_types = [
+        SeasonTypeAllStar.regular,
+        SeasonTypeAllStar.playoffs,
+        SeasonTypeAllStar.preseason
+    ]
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT player_id FROM players")
+        player_ids = cursor.fetchall()
+        maxLen = len(player_ids)
+        cursor.execute("CREATE TABLE IF NOT EXISTS player_team_history (player_id INTEGER, team_id INTEGER, first_game_date DATE, last_game_date DATE, PRIMARY KEY (player_id, team_id, first_game_date))")
+        #convert tuple into a map: {(ABBR) -> (TEAM ID)}
+        cursor.execute("SELECT team_id, abbreviation FROM teams")
+        teamsTuple = cursor.fetchall()
+        teamsMap = {}
+        for (team_id, abbr) in teamsTuple:
+            teamsMap[abbr] = team_id
+        for (team_id, abbr, name) in historical_teams:
+            teamsMap[abbr] = team_id
+        for (id,) in player_ids:
+            if(counter<last):
+                counter+=1
+                print("Skipping",id,",@",counter)
+                continue
+            logs = []
+            failed = False
+            for s_t in season_types: 
+                for att in range(4): #4 attempts per type of log, else skip + log
+                    try:
+                        log = playergamelog.PlayerGameLog(player_id=id, season=SeasonAll.all, season_type_all_star=s_t, timeout=60).player_game_log.get_data_frame()
+                        logs.append(log)
+                        time.sleep(wait)
+                        break
+                    except Exception as e:
+                        wait = min(wait + .5, 3) #max wait is 3 s, increment wait by .5 if fails
+                        print(id, "failed attempt", att+1, "new delay of", wait, "Error:", e)
+                        if att == 3:
+                           failed = True
+                        else: 
+                            time.sleep(wait * 2)
+                if failed: 
+                    break
+            if failed:
+                print("Skipping", id)
+                continue 
+
+            df = pd.concat(logs, ignore_index=True)
+            if df.empty:
+                continue
+            df["GAME_DATE"] = pd.to_datetime(df["GAME_DATE"])
+            if id==101108: #CP3's preseason game against the hawks is causing problems.
+                df.iloc[-1,4]="NOK"
+            df = df.sort_values("GAME_DATE").reset_index(drop=True)
+            df["MATCHUP"] = df["MATCHUP"].map(lambda x: x[:3])
+            lastGames = df[df["MATCHUP"]!=df["MATCHUP"].shift(-1)]
+            firstGames = df[df["MATCHUP"]!=df["MATCHUP"].shift(1)]
+            for i in range(len(firstGames)):
+                try: 
+                    team_id = teamsMap[firstGames.iloc[i]["MATCHUP"]]
+                    #print(id, team_id, firstGames.iloc[i].GAME_DATE, lastGames.iloc[i].GAME_DATE)
+                    cursor.execute("""INSERT INTO player_team_history (player_id, team_id, first_game_date, last_game_date) VALUES (%s, %s, %s, %s)""", (id, team_id, firstGames.iloc[i].GAME_DATE, lastGames.iloc[i].GAME_DATE))
+                except Exception as e:
+                    print(id, "has a wrong abbreviation:", firstGames.iloc[i].MATCHUP, e)
+            counter+=1
+            print(id, "completed,", counter, "/", maxLen)
+            if(counter%30==0):
+                conn.commit()
+                print("changes commited @", id, ", total complete =", counter)
+        conn.commit()
+
+def addHistoricalTeams(conn):
+    #do this later, duplicate IDs currently. 
+    historical_teams = [ #compiled with ChatGPT since NBA API lacks an endpoint for this
+    (1610612760, "SEA", "Seattle SuperSonics"),
+    (1610612740, "NOH", "New Orleans Hornets"),
+    (1610612740, "NOK", "New Orleans/Oklahoma City Hornets"),
+    (1610612751, "NJN", "New Jersey Nets"),
+    (1610612763, "VAN", "Vancouver Grizzlies"),
+    (1610612766, "CHA", "Charlotte Bobcats"),
+    (1610612766, "CHH", "Charlotte Hornets")]
+    with conn.cursor() as cursor: 
+        for (id, abbr, name) in historical_teams:
+            cursor.execute("INSERT INTO teams (team_id, team_name, abbreviation) VALUES (%s, %s, %s)", (id, name, abbr))
+    conn.commit()
+
+def dailyUpdate(conn, date_from):
+    #Update game logs. https://github.com/swar/nba_api/blob/master/docs/nba_api/stats/endpoints/playergamelog.md
+    #Update players/check for trades. https://stats.nba.com/js/data/playermovement/NBA_Player_Movement.json?utm_source=chatgpt.com
+    #Add games. https://github.com/swar/nba_api/blob/master/docs/nba_api/stats/endpoints/leaguegamelog.md
+
+    print("TEST")
+
+def debug(conn):
+    with conn.cursor() as cursor:
+        # cursor.execute("SELECT player_id FROM players")
+        # player_ids = cursor.fetchall()
+        # counter = 0
+        # maxLen = len(player_ids)
+        # for (player_id,) in player_ids:
+        #     print(player_id, ":",counter+1,"/",maxLen)
+        #     counter+=1
+        # #EXTRACTED: 101108 is the problem
+        logs = []
+        season_types = [
+        SeasonTypeAllStar.regular,
+        SeasonTypeAllStar.playoffs,
+        SeasonTypeAllStar.preseason
+        ]
+        for s_t in season_types:
+            log = playergamelog.PlayerGameLog(player_id=101108, season=SeasonAll.all, season_type_all_star=s_t, timeout=60).player_game_log.get_data_frame()
+            logs.append(log)
+        df = pd.concat(logs, ignore_index=True)
+        df["GAME_DATE"] = pd.to_datetime(df["GAME_DATE"])
+        df.iloc[-1,4]="NOK"
+        df = df.sort_values("GAME_DATE").reset_index(drop=True)
+        df["MATCHUP"] = df["MATCHUP"].map(lambda x: x[:3])
+        lastGames = df[df["MATCHUP"]!=df["MATCHUP"].shift(-1)]
+        firstGames = df[df["MATCHUP"]!=df["MATCHUP"].shift(1)]
+        print(df)
+
+
 initializeDB()
+#teamDates()

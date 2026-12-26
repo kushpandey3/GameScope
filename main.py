@@ -75,6 +75,8 @@ def getPlayerInfo(player_id: int):
     conn = connectDB()
     try: 
         with conn.cursor() as cursor:
+            #change sql query to include g.opponent_team
+            #add link between player and team 
             cursor.execute("""
             SELECT json_agg(row_to_json(t)) FROM  (
             SELECT 
@@ -88,7 +90,7 @@ def getPlayerInfo(player_id: int):
             END AS season_start
             FROM player_game_stats pgs
             INNER JOIN games g ON pgs.game_id = g.game_id
-            WHERE player_id = %s) stats WHERE season_start = %s) t;"""
+            WHERE pgs.player_id = %s) stats WHERE season_start = %s) t;"""
                            , (player_id, 2026))
             return cursor.fetchone()[0]     
     except Exception as e:
@@ -116,6 +118,8 @@ def searchPlayers(player_name: str):
 
 
 #turn it into a summary rather than a game log
+#add opponents, links to games
 #update with new season info
 #style the dropdown
 #order by correctness
+#link players to teams, store most recent team. take them from playercareerstats.md
