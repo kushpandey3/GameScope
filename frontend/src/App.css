@@ -1,0 +1,36 @@
+body{
+  background-color: #F5F3EE;
+  font-family: "Inter", sans-serif;
+}
+a{
+  text-decoration: none;
+}
+nav ul{
+  display: inline-block;
+} 
+nav li{
+  display: inline-block;
+  padding: 1em;
+}
+nav li:hover{
+  background-color: lightblue;
+}
+nav li a{
+  background-color: transparent;
+  font-size: 1em;
+  color: #64717A;
+}
+nav li:first-of-type a{
+  font-size: 2em;
+  color: #202B35;
+}
+#options button{
+  background-color: white;
+  border: 0px;
+  display: block;
+  font-size: 15px;
+  width: 100%;
+}
+#options button:hover{
+  background-color: lightblue;
+}
