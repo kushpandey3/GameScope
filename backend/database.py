@@ -1,8 +1,8 @@
-import traceback, time, psycopg, os, pandas as pd
+import traceback, time, psycopg, os, json, requests, pandas as pd
 from nba_api.stats.static import players, teams
 from nba_api.stats.endpoints import leaguegamefinder, playergamelog
 from nba_api.stats.library.parameters import SeasonAll, SeasonTypeAllStar
-from dotenv import load_dotenv
+
 def initializeDB():
     conn = connectDB()
     try: 
@@ -11,8 +11,9 @@ def initializeDB():
         #addTeams(conn) #completed
         #addLogs(conn) #completed 
         #addGames(conn) #completed
-        addTeamConnections(conn)
+        #addTeamConnections(conn)
         #addHistoricalTeams(conn) #for later
+        loadPlayerImages(conn)
         #debug(conn)
     except Exception as e:
         print("Initialization failed: ", e)
@@ -112,8 +113,8 @@ def teamDates():
         print(firstGames.iloc[i].MATCHUP, firstGames.iloc[i].GAME_DATE, lastGames.iloc[i].GAME_DATE)
 
 def addTeamConnections(conn):
-    #MANUALLY do 1642850, THOMAS SORBER. CHECK 1629026, KENRICH WILLIAMS. CHECK 1643411, DARIUS ACUFF JR. RESTART @ 510. 
-    last = 511
+    #MANUALLY do 1642850, THOMAS SORBER. CHECK 1629026, KENRICH WILLIAMS. REVIEW #510, 511. CHECK 1643411, DARIUS ACUFF JR. RESTART @ 511. Ended @ 624.
+    last = 623
     counter = 0
     wait = .5 #initial delay for a player's requests is .5 seconds
     historical_teams = [ #compiled with ChatGPT since NBA API lacks an endpoint for this
@@ -156,6 +157,12 @@ def addTeamConnections(conn):
                         logs.append(log)
                         time.sleep(wait)
                         break
+                    except json.decoder.JSONDecodeError:
+                            log = playergamelog.PlayerGameLog(player_id=id, season="2026", season_type_all_star=s_t,timeout=60).player_game_log.get_data_frame()
+                            logs.append(log)
+                            time.sleep(wait)
+                            print("Corrected JSONDecodeError for player", id)
+                            break
                     except Exception as e:
                         wait = min(wait + .5, 3) #max wait is 3 s, increment wait by .5 if fails
                         print(id, "failed attempt", att+1, "new delay of", wait, "Error:", e)
@@ -186,6 +193,7 @@ def addTeamConnections(conn):
                     cursor.execute("""INSERT INTO player_team_history (player_id, team_id, first_game_date, last_game_date) VALUES (%s, %s, %s, %s)""", (id, team_id, firstGames.iloc[i].GAME_DATE, lastGames.iloc[i].GAME_DATE))
                 except Exception as e:
                     print(id, "has a wrong abbreviation:", firstGames.iloc[i].MATCHUP, e)
+                    traceback.print_exc()
             counter+=1
             print(id, "completed,", counter, "/", maxLen)
             if(counter%30==0):
@@ -231,18 +239,44 @@ def debug(conn):
         SeasonTypeAllStar.playoffs,
         SeasonTypeAllStar.preseason
         ]
-        for s_t in season_types:
-            log = playergamelog.PlayerGameLog(player_id=101108, season=SeasonAll.all, season_type_all_star=s_t, timeout=60).player_game_log.get_data_frame()
-            logs.append(log)
-        df = pd.concat(logs, ignore_index=True)
-        df["GAME_DATE"] = pd.to_datetime(df["GAME_DATE"])
-        df.iloc[-1,4]="NOK"
-        df = df.sort_values("GAME_DATE").reset_index(drop=True)
-        df["MATCHUP"] = df["MATCHUP"].map(lambda x: x[:3])
-        lastGames = df[df["MATCHUP"]!=df["MATCHUP"].shift(-1)]
-        firstGames = df[df["MATCHUP"]!=df["MATCHUP"].shift(1)]
-        print(df)
+        try:
+            log = playergamelog.PlayerGameLog(player_id=1629026, season=SeasonAll.all, season_type_all_star=season_types[1], timeout=60).player_game_log.get_data_frame()
+            print(log) 
+        except json.decoder.JSONDecodeError:
+            log = playergamelog.PlayerGameLog(player_id=1629026, season="2026", season_type_all_star=season_types[1],timeout=60).player_game_log.get_data_frame()
+            print(log) 
+        # for s_t in season_types:
+        #     log = playergamelog.PlayerGameLog(player_id=1643411, season=SeasonAll.all, season_type_all_star=s_t, timeout=60)
+        #     print(log)
+            #log = playergamelog.PlayerGameLog(player_id=1643411, season=SeasonAll.all, season_type_all_star=s_t, timeout=60).player_game_log.get_data_frame()
+            #logs.append(log)
+        #print(logs)
+        # df = pd.concat(logs, ignore_index=True)
+        # df["GAME_DATE"] = pd.to_datetime(df["GAME_DATE"])
+        # df = df.sort_values("GAME_DATE").reset_index(drop=True)
+        # df["MATCHUP"] = df["MATCHUP"].map(lambda x: x[:3])
+        # lastGames = df[df["MATCHUP"]!=df["MATCHUP"].shift(-1)]
+        # firstGames = df[df["MATCHUP"]!=df["MATCHUP"].shift(1)]
+        # print(df)
 
+def loadPlayerImages(conn):
+    player_ids = []
+    counter = 0
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT player_id FROM players")
+        player_ids = cursor.fetchall()
+        print("IDS FETCHED", player_ids)
+    tot = len(player_ids)
+    filepath = "./frontend/public/images/players"
+    os.makedirs(filepath, exist_ok=True)
+    for (id,) in player_ids:
+        endpoint = f"https://cdn.nba.com/headshots/nba/latest/260x190/{id}.png"
+        response = requests.get(endpoint,timeout=15)
+        if response.status_code == 200:
+            with open(f"{filepath}/{id}.png", "wb") as file:
+                file.write(response.content)
+            counter+=1
+            print(id, "completed.",counter,"/",tot,"completed")
 
 initializeDB()
 #teamDates()
