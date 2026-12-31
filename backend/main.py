@@ -70,28 +70,35 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-@app.get("/playerStats/{player_id}")
-def getPlayerInfo(player_id: int):
+@app.get("/playerGameLog/{player_id}")
+def getPlayerGameLog(player_id: int):
     conn = connectDB()
     try: 
         with conn.cursor() as cursor:
             #change sql query to include g.opponent_team
-            #add link between player and team 
             cursor.execute("""
-            SELECT json_agg(row_to_json(t)) FROM  (
-            SELECT 
-                stats.min, stats.pts, stats.reb, stats.ast, stats.stl, stats.blk, stats.tov, stats.pf, stats.oreb, stats.dreb, stats.fgm, stats.fga, stats.fg3m, stats.fg3a, stats.ftm, stats.fta, stats.plus_minus
+            SELECT json_agg(x)
+            FROM (SELECT 
+            t.abbreviation AS opp, stats.game_id, stats.min, stats.pts, stats.reb, stats.ast, stats.stl, stats.blk, stats.tov, stats.pf, stats.oreb, stats.dreb, stats.fgm, stats.fga, stats.fg3m, stats.fg3a, stats.ftm, stats.fta, stats.plus_minus
             FROM (
             SELECT pgs.*, g.game_date,
             CASE
                 WHEN EXTRACT(MONTH FROM g.game_date) >= 10
                 THEN EXTRACT(YEAR FROM g.game_date)
                 ELSE EXTRACT(YEAR FROM g.game_date) - 1
-            END AS season_start
+            END AS season_start,
+            CASE 
+                WHEN pth.team_id = g.home_id THEN g.away_id
+                ELSE g.home_id
+            END AS opp_team_id
             FROM player_game_stats pgs
             INNER JOIN games g ON pgs.game_id = g.game_id
-            WHERE pgs.player_id = %s) stats WHERE season_start = %s) t;"""
-                           , (player_id, 2026))
+            INNER JOIN player_team_history pth ON pth.player_id = pgs.player_id 
+            AND g.game_date >= pth.first_game_date AND (g.game_date <= pth.last_game_date OR pth.last_game_date IS NULL)
+            WHERE pgs.player_id = %s) stats
+            INNER JOIN teams t ON stats.opp_team_id = t.team_id 
+            WHERE stats.season_start = %s) x"""
+            , (player_id, 2026))
             return cursor.fetchone()[0]     
     except Exception as e:
          print("Error fetching player stats", e)
@@ -116,10 +123,46 @@ def searchPlayers(player_name: str):
     finally:
         conn.close()
 
+@app.get("/playerSummary/{player_id}")
+def getPlayerSummary(player_id: int):
+    conn = connectDB()
+    try:
+        df = pd.read_sql("""
+            SELECT 
+            stats.min, stats.pts, stats.reb, stats.ast, stats.stl, stats.blk, stats.tov, stats.pf, stats.oreb, stats.dreb, stats.fgm, stats.fga, stats.fg3m, stats.fg3a, stats.ftm, stats.fta, stats.plus_minus
+            FROM (
+            SELECT pgs.*, g.game_date,
+            CASE
+                WHEN EXTRACT(MONTH FROM g.game_date) >= 10
+                THEN EXTRACT(YEAR FROM g.game_date)
+                ELSE EXTRACT(YEAR FROM g.game_date) - 1
+            END AS season_start
+            FROM player_game_stats pgs
+            INNER JOIN games g ON pgs.game_id = g.game_id
+            WHERE pgs.player_id = %s) stats 
+            WHERE stats.season_start = %s"""
+            , conn, params=(player_id, 2026))
 
-#turn it into a summary rather than a game log
+        teamAbbr = ""
+
+        with conn.cursor() as cursor: 
+            cursor.execute("SELECT team_id FROM player_team_history WHERE player_id = %s ORDER BY last_game_date DESC NULLS FIRST", (player_id,))
+            (team_id,) = cursor.fetchone()
+            cursor.execute("SELECT abbreviation FROM teams WHERE team_id = %s", (team_id,))
+            (teamAbbr,) = cursor.fetchone()
+
+        averages = {"MIN": round(df['min'].mean(), 2), "PPG": round(df['pts'].mean(), 2), "REB": round(df['reb'].mean(), 2),
+                "AST": round(df['ast'].mean(), 2), "STL": round(df['stl'].mean(), 2), "BLK": round(df['blk'].mean(), 2),
+                "TOV": round(df['tov'].mean(), 2), "PF": round(df['pf'].mean(), 2), "OREB": round(df['oreb'].mean(), 2), "+/-": round(df['plus_minus'].mean(), 2)}
+        
+        shooting = {"FG%":round(df['fgm'].mean()/df['fga'].mean()*100,2), "3P%": round(df['fg3m'].mean()/df['fg3a'].mean()*100,2), "FT%": round(df['ftm'].mean()/df['fta'].mean()*100,2)}
+        
+        misc = {"GP":len(df), "TEAM":teamAbbr}
+        print({"averages": averages, "shooting": shooting, "misc": misc})
+    except Exception as e:
+        print(e)
+    finally:
+        conn.close()
+
 #add opponents, links to games
-#update with new season info
-#style the dropdown
 #order by correctness
-#link players to teams, store most recent team. take them from playercareerstats.md
